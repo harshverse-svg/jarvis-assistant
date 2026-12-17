@@ -1,0 +1,329 @@
+:root {
+  --bg: #0d1b2a;
+  --panel: #14283d;
+  --surface: #1b344e;
+  --surface-hover: #234160;
+  --text: #e8f1f8;
+  --muted: #9cb4c9;
+  --accent: #4cc9f0;
+  --accent-hover: #72d6f5;
+}
+
+* {
+  box-sizing: border-box;
+  margin: 0;
+}
+
+::selection {
+  background: var(--accent);
+  color: var(--bg);
+}
+
+body {
+  min-height: 100vh;
+  display: grid;
+  place-items: center;
+  padding: 20px;
+  background: var(--bg);
+  color: var(--text);
+  font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
+  line-height: 1.45;
+}
+
+main {
+  width: min(920px, 100%);
+  display: grid;
+  grid-template-columns: 1fr 1.45fr;
+  gap: 28px;
+  align-items: center;
+}
+
+.voice {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 24px;
+  text-align: center;
+}
+
+h1 {
+  font-size: 2.6rem;
+  font-weight: 300;
+  letter-spacing: 0.02em;
+}
+
+h2 {
+  font-size: 1.05rem;
+  font-weight: 600;
+}
+
+#mic {
+  position: relative;
+  width: 160px;
+  height: 160px;
+  padding: 0;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  border: 2px solid var(--accent);
+  background: var(--panel);
+  cursor: pointer;
+  transition: transform 180ms ease, background-color 180ms ease;
+}
+
+#mic::after {
+  content: "";
+  position: absolute;
+  inset: -14px;
+  border-radius: 50%;
+  border: 2px solid rgba(76, 201, 240, 0.25);
+  opacity: 0.7;
+  pointer-events: none;
+}
+
+#mic:hover:not(:disabled) {
+  background: var(--surface);
+  transform: scale(1.02);
+}
+
+#mic:active:not(:disabled) {
+  transform: scale(0.98);
+}
+
+#mic svg {
+  width: 64px;
+  height: 64px;
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+#mic.on {
+  background: var(--surface);
+}
+
+#mic.on::after {
+  animation: pulse-ring 1.3s ease-out infinite;
+}
+
+#mic:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+@keyframes pulse-ring {
+  0% {
+    transform: scale(0.96);
+    opacity: 0.75;
+  }
+  100% {
+    transform: scale(1.22);
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #mic,
+  .quick button,
+  .panel-actions button,
+  #send,
+  .chat-link {
+    transition: none;
+  }
+  #mic.on::after {
+    animation: none;
+    border-color: var(--accent);
+    opacity: 0.9;
+  }
+}
+
+#status {
+  color: var(--muted);
+  min-height: 1.45em;
+  max-width: 28ch;
+  font-size: 0.95rem;
+}
+
+.panel {
+  background: var(--panel);
+  border-radius: 16px;
+  padding: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.panel-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.panel-actions button {
+  font: inherit;
+  font-size: 0.82rem;
+  font-weight: 500;
+  padding: 5px 10px;
+  border-radius: 8px;
+  border: none;
+  background: var(--surface);
+  color: var(--muted);
+  cursor: pointer;
+  transition: background-color 150ms ease, color 150ms ease;
+}
+
+.panel-actions button:hover {
+  background: var(--surface-hover);
+  color: var(--text);
+}
+
+.panel-actions button[aria-pressed="true"] {
+  color: var(--accent);
+}
+
+#chat {
+  height: 320px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-right: 4px;
+}
+
+#chat:empty::before {
+  content: 'Try "open youtube", "what time is it", "calculate 25 * 4", or tap a quick command below.';
+  color: var(--muted);
+  font-size: 0.92rem;
+  margin: auto;
+  text-align: center;
+  max-width: 34ch;
+}
+
+#chat p {
+  max-width: 85%;
+  padding: 9px 14px;
+  border-radius: 14px;
+  background: var(--bg);
+  align-self: flex-start;
+  overflow-wrap: anywhere;
+}
+
+#chat p.you {
+  align-self: flex-end;
+  background: var(--accent);
+  color: var(--bg);
+  font-weight: 500;
+}
+
+#chat a.chat-link {
+  align-self: flex-start;
+  display: inline-flex;
+  align-items: center;
+  padding: 6px 12px;
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--accent);
+  text-decoration: none;
+  font-size: 0.9rem;
+  font-weight: 500;
+  transition: background-color 150ms ease;
+}
+
+#chat a.chat-link:hover {
+  background: var(--surface-hover);
+  text-decoration: underline;
+}
+
+.quick {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.quick button,
+#send,
+input {
+  font: inherit;
+  border-radius: 8px;
+  border: none;
+  padding: 8px 12px;
+  background: var(--surface);
+  color: var(--text);
+}
+
+.quick button {
+  font-size: 0.9rem;
+  cursor: pointer;
+  transition: background-color 150ms ease;
+}
+
+.quick button:hover {
+  background: var(--surface-hover);
+}
+
+.type {
+  display: flex;
+  gap: 8px;
+}
+
+input {
+  flex: 1;
+  min-width: 0;
+  background: var(--bg);
+  caret-color: var(--accent);
+}
+
+input::placeholder {
+  color: var(--muted);
+  opacity: 1;
+}
+
+#send {
+  background: var(--accent);
+  color: var(--bg);
+  font-weight: 600;
+  cursor: pointer;
+  padding: 8px 16px;
+  transition: background-color 150ms ease;
+}
+
+#send:hover:not(:disabled) {
+  background: var(--accent-hover);
+}
+
+#send:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+
+@media (max-width: 720px) {
+  main {
+    grid-template-columns: 1fr;
+    gap: 20px;
+  }
+  #mic {
+    width: 132px;
+    height: 132px;
+  }
+  #mic svg {
+    width: 54px;
+    height: 54px;
+  }
+  #chat {
+    height: 260px;
+  }
+}

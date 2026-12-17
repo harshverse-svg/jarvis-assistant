@@ -1,0 +1,450 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Jarvis</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <main>
+    <section class="voice">
+      <h1>Jarvis</h1>
+      <button id="mic" type="button" aria-label="Start listening" aria-pressed="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <rect x="9" y="3" width="6" height="11" rx="3"/>
+          <path d="M5 11a7 7 0 0 0 14 0M12 18v3"/>
+        </svg>
+      </button>
+      <p id="status" role="status">Tap the mic and speak</p>
+    </section>
+
+    <section class="panel">
+      <div class="panel-head">
+        <h2>Conversation</h2>
+        <div class="panel-actions">
+          <button id="voice-toggle" type="button" aria-pressed="true">Voice: On</button>
+          <button id="clear" type="button">Clear</button>
+        </div>
+      </div>
+
+      <div id="chat" aria-live="polite" aria-busy="false"></div>
+
+      <div class="quick">
+        <button type="button" data-cmd="open youtube">Open YouTube</button>
+        <button type="button" data-cmd="open google">Open Google</button>
+        <button type="button" data-cmd="open github">Open GitHub</button>
+        <button type="button" data-cmd="greet me">Greet me</button>
+        <button type="button" data-cmd="what time is it">Time</button>
+        <button type="button" data-cmd="help">Help</button>
+      </div>
+
+      <div class="type">
+        <input id="input" type="text" placeholder="Or type a command" aria-label="Command" autocomplete="off">
+        <button id="send" type="button">Send</button>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    const $ = id => document.getElementById(id);
+    const mic = $("mic");
+    const status = $("status");
+    const chat = $("chat");
+    const input = $("input");
+    const sendBtn = $("send");
+    const voiceToggle = $("voice-toggle");
+    const clearBtn = $("clear");
+
+    const Speech = window.SpeechRecognition || window.webkitSpeechRecognition;
+    const canRecord = Boolean(
+      (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) &&
+      (window.AudioContext || window.webkitAudioContext)
+    );
+
+    let voiceEnabled = true;
+    let isListening = false;
+    let isSending = false;
+    let preferServerMic = !Speech;
+    let activeRecorder = null;
+    let rec = null;
+
+    if (navigator.brave && typeof navigator.brave.isBrave === "function") {
+      navigator.brave.isBrave()
+        .then(isBrave => {
+          if (isBrave && canRecord) preferServerMic = true;
+        })
+        .catch(() => {});
+    }
+
+    function add(who, text) {
+      if (!text) return;
+      const p = document.createElement("p");
+      p.className = who;
+      p.textContent = text;
+      chat.append(p);
+      chat.scrollTop = chat.scrollHeight;
+    }
+
+    function speakReply(text) {
+      if (!voiceEnabled || !text || !("speechSynthesis" in window)) return;
+      try {
+        window.speechSynthesis.cancel();
+        const utterance = new SpeechSynthesisUtterance(text);
+        utterance.lang = "en-IN";
+        window.speechSynthesis.speak(utterance);
+      } catch {
+        // Browser speech synthesis is optional
+      }
+    }
+
+    function addLinkAndOpen(rawUrl) {
+      try {
+        const parsed = new URL(rawUrl);
+        if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return;
+        const a = document.createElement("a");
+        a.className = "chat-link";
+        a.href = parsed.href;
+        a.target = "_blank";
+        a.rel = "noopener noreferrer";
+        a.textContent = "Open " + parsed.hostname;
+        chat.append(a);
+        chat.scrollTop = chat.scrollHeight;
+        window.open(parsed.href, "_blank", "noopener,noreferrer");
+      } catch {
+        // Ignore invalid URLs
+      }
+    }
+
+    function setMicVisual(listening, label) {
+      isListening = listening;
+      mic.classList.toggle("on", listening);
+      mic.setAttribute("aria-pressed", String(listening));
+      mic.setAttribute("aria-label", listening ? "Stop listening" : "Start listening");
+      if (label) status.textContent = label;
+    }
+
+    async function send(text) {
+      const trimmed = text.trim();
+      if (!trimmed || isSending) return;
+      isSending = true;
+      sendBtn.disabled = true;
+      chat.setAttribute("aria-busy", "true");
+      add("you", trimmed);
+      status.textContent = "Jarvis is replying…";
+
+      try {
+        const res = await fetch("/command", {
+          method: "POST",
+          headers: {"Content-Type": "application/json"},
+          body: JSON.stringify({text: trimmed})
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.error || "Request failed");
+
+        const reply = (data.reply || "").trim() || "Done.";
+        add("bot", reply);
+        speakReply(reply);
+        if (data.url) addLinkAndOpen(data.url);
+        status.textContent = "Tap the mic and speak";
+      } catch (err) {
+        const msg = err && err.message && err.message !== "Failed to fetch"
+          ? err.message
+          : "No answer. Please check the server and try again.";
+        status.textContent = msg;
+      } finally {
+        isSending = false;
+        sendBtn.disabled = false;
+        chat.setAttribute("aria-busy", "false");
+      }
+    }
+
+    function mergeChunks(chunks) {
+      const total = chunks.reduce((sum, chunk) => sum + chunk.length, 0);
+      const merged = new Float32Array(total);
+      let offset = 0;
+      for (const chunk of chunks) {
+        merged.set(chunk, offset);
+        offset += chunk.length;
+      }
+      return merged;
+    }
+
+    function downsampleTo16k(samples, inputRate) {
+      const targetRate = 16000;
+      if (inputRate <= targetRate) return samples;
+      const ratio = inputRate / targetRate;
+      const outLength = Math.floor(samples.length / ratio);
+      const output = new Float32Array(outLength);
+      for (let i = 0; i < outLength; i++) {
+        const pos = i * ratio;
+        const left = Math.floor(pos);
+        const right = Math.min(left + 1, samples.length - 1);
+        const frac = pos - left;
+        output[i] = samples[left] * (1 - frac) + samples[right] * frac;
+      }
+      return output;
+    }
+
+    function encodeWav(samples, sampleRate) {
+      const buffer = new ArrayBuffer(44 + samples.length * 2);
+      const view = new DataView(buffer);
+      const writeAscii = (offset, str) => {
+        for (let i = 0; i < str.length; i++) view.setUint8(offset + i, str.charCodeAt(i));
+      };
+      writeAscii(0, "RIFF");
+      view.setUint32(4, 36 + samples.length * 2, true);
+      writeAscii(8, "WAVE");
+      writeAscii(12, "fmt ");
+      view.setUint32(16, 16, true);
+      view.setUint16(20, 1, true);
+      view.setUint16(22, 1, true);
+      view.setUint32(24, sampleRate, true);
+      view.setUint32(28, sampleRate * 2, true);
+      view.setUint16(32, 2, true);
+      view.setUint16(34, 16, true);
+      writeAscii(36, "data");
+      view.setUint32(40, samples.length * 2, true);
+
+      let offset = 44;
+      for (let i = 0; i < samples.length; i++) {
+        const clamped = Math.max(-1, Math.min(1, samples[i]));
+        view.setInt16(offset, clamped < 0 ? clamped * 0x8000 : clamped * 0x7fff, true);
+        offset += 2;
+      }
+      return buffer;
+    }
+
+    async function stopServerMic() {
+      const state = activeRecorder;
+      if (!state || state.stopped) return;
+      state.stopped = true;
+      activeRecorder = null;
+      clearTimeout(state.maxTimer);
+
+      try {
+        state.processor.disconnect();
+        state.source.disconnect();
+        state.silenceGain.disconnect();
+      } catch {
+        // Ignore teardown errors
+      }
+      state.stream.getTracks().forEach(track => track.stop());
+      state.ctx.close().catch(() => {});
+
+      setMicVisual(false, "Transcribing…");
+
+      const merged = mergeChunks(state.chunks);
+      if (merged.length < state.sampleRate * 0.25) {
+        status.textContent = "Tap the mic and speak clearly.";
+        return;
+      }
+
+      const downsampled = downsampleTo16k(merged, state.sampleRate);
+      const wavBuffer = encodeWav(downsampled, 16000);
+
+      try {
+        const res = await fetch("/transcribe", {
+          method: "POST",
+          headers: {"Content-Type": "audio/wav"},
+          body: wavBuffer
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || !data.text) {
+          status.textContent = data.error || "Didn't catch that. Tap the mic and try again.";
+          return;
+        }
+        await send(data.text);
+      } catch {
+        status.textContent = "Could not reach transcription server. Try typing below.";
+      }
+    }
+
+    async function startServerMic() {
+      if (!canRecord) {
+        status.textContent = "Microphone unavailable here. You can still type below.";
+        return;
+      }
+      if (activeRecorder) return;
+
+      status.textContent = "Starting microphone…";
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({
+          audio: {echoCancellation: true, noiseSuppression: true}
+        });
+        const AudioCtx = window.AudioContext || window.webkitAudioContext;
+        const ctx = new AudioCtx();
+        if (ctx.state === "suspended") await ctx.resume();
+
+        const source = ctx.createMediaStreamSource(stream);
+        const processor = ctx.createScriptProcessor(4096, 1, 1);
+        const silenceGain = ctx.createGain();
+        silenceGain.gain.value = 0;
+
+        const state = {
+          stream,
+          ctx,
+          source,
+          processor,
+          silenceGain,
+          sampleRate: ctx.sampleRate || 48000,
+          chunks: [],
+          heardSpeech: false,
+          silenceSince: null,
+          stopped: false,
+          maxTimer: null
+        };
+
+        processor.onaudioprocess = event => {
+          if (state.stopped) return;
+          const channel = event.inputBuffer.getChannelData(0);
+          state.chunks.push(new Float32Array(channel));
+
+          let sumSq = 0;
+          for (let i = 0; i < channel.length; i++) sumSq += channel[i] * channel[i];
+          const rms = Math.sqrt(sumSq / channel.length);
+
+          if (rms > 0.015) {
+            state.heardSpeech = true;
+            state.silenceSince = null;
+          } else if (state.heardSpeech) {
+            if (!state.silenceSince) state.silenceSince = performance.now();
+            else if (performance.now() - state.silenceSince > 1300) stopServerMic();
+          }
+        };
+
+        source.connect(processor);
+        processor.connect(silenceGain);
+        silenceGain.connect(ctx.destination);
+
+        state.maxTimer = setTimeout(() => stopServerMic(), 10000);
+        activeRecorder = state;
+        setMicVisual(true, "Listening… (tap mic to stop)");
+      } catch (err) {
+        const name = err && err.name;
+        if (name === "NotAllowedError" || name === "PermissionDeniedError") {
+          status.textContent = "Microphone permission denied. Allow mic access or type below.";
+        } else if (name === "NotFoundError" || name === "DevicesNotFoundError") {
+          status.textContent = "No microphone found. You can type commands below.";
+        } else {
+          status.textContent = "Could not start microphone. Try typing below.";
+        }
+      }
+    }
+
+    if (Speech) {
+      rec = new Speech();
+      rec.lang = "en-IN";
+      rec.interimResults = false;
+      rec.maxAlternatives = 1;
+
+      rec.onstart = () => setMicVisual(true, "Listening…");
+
+      rec.onresult = e => {
+        const transcript = e.results?.[0]?.[0]?.transcript || "";
+        if (transcript) send(transcript);
+      };
+
+      rec.onerror = e => {
+        if ((e.error === "network" || e.error === "service-not-allowed") && canRecord) {
+          preferServerMic = true;
+          try {
+            rec.abort();
+          } catch {
+            // Ignore abort errors
+          }
+          setMicVisual(false);
+          startServerMic();
+          return;
+        }
+        const messages = {
+          "not-allowed": "Microphone permission denied. Allow mic access or type below.",
+          "service-not-allowed": "Browser speech service blocked. You can still type below.",
+          "no-speech": "Didn't catch that. Tap the mic and try again.",
+          "audio-capture": "No microphone found. You can type commands below.",
+          "network": "Browser speech service is unavailable. Try typing below.",
+          "aborted": "Listening stopped."
+        };
+        status.textContent = messages[e.error] || ("Mic error: " + e.error);
+      };
+
+      rec.onend = () => {
+        if (!activeRecorder) {
+          const keepStatus = status.textContent !== "Listening…";
+          setMicVisual(false, keepStatus ? null : "Tap the mic and speak");
+        }
+      };
+    }
+
+    if (!Speech && !canRecord) {
+      mic.disabled = true;
+      status.textContent = "Voice needs microphone support in Chrome, Edge, or Brave. You can still type.";
+    }
+
+    mic.onclick = () => {
+      if ("speechSynthesis" in window) window.speechSynthesis.cancel();
+
+      if (activeRecorder) {
+        stopServerMic();
+        return;
+      }
+
+      if (preferServerMic || !rec) {
+        startServerMic();
+        return;
+      }
+
+      try {
+        if (isListening) rec.stop();
+        else rec.start();
+      } catch {
+        setMicVisual(false, "Could not start microphone. Try typing below.");
+      }
+    };
+
+    document.addEventListener("keydown", e => {
+      if (e.key !== "Escape") return;
+      if (activeRecorder) stopServerMic();
+      else if (rec && isListening) rec.stop();
+    });
+
+    voiceToggle.onclick = () => {
+      voiceEnabled = !voiceEnabled;
+      voiceToggle.setAttribute("aria-pressed", String(voiceEnabled));
+      voiceToggle.textContent = voiceEnabled ? "Voice: On" : "Voice: Off";
+      if (!voiceEnabled && "speechSynthesis" in window) {
+        window.speechSynthesis.cancel();
+      }
+    };
+
+    clearBtn.onclick = () => {
+      chat.replaceChildren();
+      if ("speechSynthesis" in window) window.speechSynthesis.cancel();
+      if (!isListening) {
+        status.textContent = (!Speech && !canRecord)
+          ? "Voice needs microphone support. You can still type."
+          : "Tap the mic and speak";
+      }
+      input.focus();
+    };
+
+    sendBtn.onclick = () => {
+      const value = input.value;
+      if (!value.trim()) return;
+      input.value = "";
+      send(value);
+    };
+
+    input.onkeydown = e => {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        sendBtn.click();
+      }
+    };
+
+    document.querySelectorAll("[data-cmd]").forEach(btn => {
+      btn.onclick = () => send(btn.dataset.cmd);
+    });
+  </script>
+</body>
+</html>
