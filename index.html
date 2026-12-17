@@ -98,21 +98,49 @@
       }
     }
 
-    function addLinkAndOpen(rawUrl) {
+    function looksLikeNavCmd(text) {
+      const cleaned = text.trim()
+        .replace(/^(?:(?:hey|hi|hello|ok|okay)\s+)?jarvis\b[,.:!?\s]*/i, "")
+        .trim()
+        .toLowerCase();
+      return /^(?:open|launch|go to|visit|play|watch|search|google|look up|find|youtube|weather)\b/.test(cleaned);
+    }
+
+    function addLinkAndOpen(rawUrl, pendingWin) {
       try {
         const parsed = new URL(rawUrl);
-        if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return;
+        if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+          if (pendingWin && !pendingWin.closed) pendingWin.close();
+          return true;
+        }
         const a = document.createElement("a");
         a.className = "chat-link";
         a.href = parsed.href;
         a.target = "_blank";
         a.rel = "noopener noreferrer";
-        a.textContent = "Open " + parsed.hostname;
+        a.textContent = "Open " + parsed.hostname + " \u2197";
         chat.append(a);
         chat.scrollTop = chat.scrollHeight;
-        window.open(parsed.href, "_blank", "noopener,noreferrer");
+
+        if (pendingWin && !pendingWin.closed) {
+          try {
+            pendingWin.opener = null;
+            pendingWin.location.replace(parsed.href);
+            return true;
+          } catch {
+            // Fall back to window.open below
+          }
+        }
+
+        const opened = window.open(parsed.href, "_blank", "noopener,noreferrer");
+        if (!opened) {
+          status.textContent = "Popup blocked by browser — tap the link in chat or allow popups for this site.";
+          return false;
+        }
+        return true;
       } catch {
-        // Ignore invalid URLs
+        if (pendingWin && !pendingWin.closed) pendingWin.close();
+        return true;
       }
     }
 
@@ -124,7 +152,7 @@
       if (label) status.textContent = label;
     }
 
-    async function send(text) {
+    async function send(text, fromUserGesture = false) {
       const trimmed = text.trim();
       if (!trimmed || isSending) return;
       isSending = true;
@@ -132,6 +160,20 @@
       chat.setAttribute("aria-busy", "true");
       add("you", trimmed);
       status.textContent = "Jarvis is replying…";
+
+      let pendingWin = null;
+      if (fromUserGesture && looksLikeNavCmd(trimmed)) {
+        pendingWin = window.open("", "_blank");
+        if (pendingWin) {
+          try {
+            pendingWin.document.title = "Opening…";
+            pendingWin.document.body.style.cssText = "background:#0d1b2a;color:#e8f1f8;font-family:sans-serif;display:grid;place-items:center;height:100vh;margin:0";
+            pendingWin.document.body.textContent = "Opening link…";
+          } catch {
+            // Ignore styling errors on blank tab
+          }
+        }
+      }
 
       try {
         const res = await fetch("/command", {
@@ -145,9 +187,21 @@
         const reply = (data.reply || "").trim() || "Done.";
         add("bot", reply);
         speakReply(reply);
-        if (data.url) addLinkAndOpen(data.url);
-        status.textContent = "Tap the mic and speak";
+
+        let popupBlocked = false;
+        if (data.url) {
+          popupBlocked = !addLinkAndOpen(data.url, pendingWin);
+          pendingWin = null;
+        } else if (pendingWin && !pendingWin.closed) {
+          pendingWin.close();
+          pendingWin = null;
+        }
+
+        if (!popupBlocked) {
+          status.textContent = "Tap the mic and speak";
+        }
       } catch (err) {
+        if (pendingWin && !pendingWin.closed) pendingWin.close();
         const msg = err && err.message && err.message !== "Failed to fetch"
           ? err.message
           : "No answer. Please check the server and try again.";
@@ -432,7 +486,7 @@
       const value = input.value;
       if (!value.trim()) return;
       input.value = "";
-      send(value);
+      send(value, true);
     };
 
     input.onkeydown = e => {
@@ -443,7 +497,7 @@
     };
 
     document.querySelectorAll("[data-cmd]").forEach(btn => {
-      btn.onclick = () => send(btn.dataset.cmd);
+      btn.onclick = () => send(btn.dataset.cmd, true);
     });
   </script>
 </body>
